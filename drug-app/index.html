@@ -1,0 +1,720 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#2563EB">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="description" content="药品信息查询平台 - 医药代表专业工具">
+  <title>药品信息查询</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/style.css">
+  <!-- Vue 3 + Router -->
+  <script src="js/vue.global.prod.js"></script>
+  
+  <!-- Fuse.js for search -->
+  <script src="js/fuse.basic.min.js"></script>
+</head>
+<body>
+  <div id="app">
+    <!-- Header -->
+    <header class="app-header" :class="{ 'with-shadow': hasScroll }">
+      <div class="header-inner">
+        <button v-if="currentRoute !== 'home'" class="btn-icon" @click="goBack">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+        </button>
+        <h1 class="header-title">{{ pageTitle }}</h1>
+        <button class="btn-icon" @click="toggleSearch" v-if="currentRoute === 'home'">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+        </button>
+        <div v-else style="width:24px"></div>
+      </div>
+    </header>
+
+    <!-- Search Overlay -->
+    <transition name="slide-down">
+      <div class="search-overlay" v-if="showSearch">
+        <div class="search-box">
+          <svg class="search-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+          <input
+            ref="searchInput"
+            v-model="searchQuery"
+            type="text"
+            class="search-input"
+            placeholder="搜索药品名称、适应症、成分..."
+            @input="doSearch"
+          />
+          <button v-if="searchQuery" class="btn-icon btn-clear" @click="clearSearch">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+          </button>
+        </div>
+        <div class="search-results" v-if="searchQuery && searchResults.length > 0">
+          <div class="search-result-item" v-for="item in searchResults" :key="item.drugId + '-' + item.section" @click="goToSearchResult(item)">
+            <div class="result-drug">{{ item.drugName }}</div>
+            <div class="result-section">{{ item.sectionTitle }}</div>
+            <div class="result-preview" v-html="item.preview"></div>
+          </div>
+        </div>
+        <div class="search-empty" v-if="searchQuery && searchResults.length === 0">
+          <p>未找到相关结果</p>
+          <p class="search-hint">试试其他关键词</p>
+        </div>
+        <div class="search-tips" v-if="!searchQuery">
+          <p class="search-tips-title">💡 搜索提示</p>
+          <p class="search-tips-item">输入药品名称快速定位</p>
+          <p class="search-tips-item">输入适应症查找对症药物</p>
+          <p class="search-tips-item">输入成分名查询药理信息</p>
+        </div>
+      </div>
+    </transition>
+
+    <!-- Main Content -->
+    <main class="main-content" :class="{ 'has-search': showSearch }">
+      <!-- Home Page -->
+      <div v-if="currentRoute === 'home'" class="page-home">
+        <!-- Category Grid -->
+        <section class="section">
+          <h2 class="section-title">药品分类</h2>
+          <div class="category-grid">
+            <div class="category-card" v-for="cat in categories" :key="cat.name" @click="filterByCategory(cat.name)">
+              <span class="category-icon">{{ cat.icon }}</span>
+              <span class="category-name">{{ cat.name }}</span>
+              <span class="category-count">{{ cat.count }}</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Drug List -->
+        <section class="section">
+          <h2 class="section-title">{{ activeCategory === '全部' ? '全部药品' : activeCategory }}</h2>
+          <div class="drug-list">
+            <div class="drug-card" v-for="drug in filteredDrugs" :key="drug.id" @click="viewDrug(drug.id)">
+              <div class="drug-card-header">
+                <span class="drug-card-manufacturer">{{ drug.manufacturer }}</span>
+                <span class="drug-card-tag">{{ drug.category }}</span>
+              </div>
+              <h3 class="drug-card-name">{{ drug.name }}</h3>
+              <p class="drug-card-generic">{{ drug.genericName }} / {{ drug.enName }}</p>
+              <div class="drug-card-info">
+                <span>{{ drug.specification }}</span>
+                <span class="dot">·</span>
+                <span>{{ drug.drugCode }}</span>
+              </div>
+              <p class="drug-card-summary">{{ drug.summary }}</p>
+              <div class="drug-card-footer">
+                <span class="drug-card-sections">
+                  <span v-for="(sec, key) in drug.sections" :key="key" class="section-badge">{{ sec.icon }}</span>
+                </span>
+                <span class="drug-card-arrow">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
+                </span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Drug Detail Page -->
+      <div v-if="currentRoute === 'detail'" class="page-detail">
+        <div class="detail-hero">
+          <div class="detail-hero-info">
+            <h2 class="detail-drug-name">{{ currentDrug.name }}</h2>
+            <p class="detail-drug-sub">{{ currentDrug.genericName }} / {{ currentDrug.enName }}</p>
+            <div class="detail-tags">
+              <span class="detail-tag detail-tag-blue">{{ currentDrug.category }}</span>
+              <span class="detail-tag detail-tag-green">{{ currentDrug.drugCode }}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Section Tabs -->
+        <div class="section-tabs">
+          <div class="section-tabs-scroll">
+            <button
+              v-for="(sec, key) in currentDrug.sections"
+              :key="key"
+              class="section-tab"
+              :class="{ active: activeSection === key }"
+              @click="activeSection = key; scrollToTop()"
+            >
+              <span class="tab-icon">{{ sec.icon }}</span>
+              <span class="tab-label">{{ sec.title }}</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Section Content -->
+        <div class="detail-content">
+          <!-- Dynamic content from sections -->
+          <div v-if="currentSectionObj" class="content-body">
+            <!-- Object content (with sub-headers) -->
+            <template v-if="typeof currentSectionObj.content === 'object'">
+              <div class="content-block" v-for="(block, bKey) in currentSectionObj.content" :key="bKey">
+                <h3 class="content-block-title">{{ block.title }}</h3>
+                <div class="content-block-body" v-html="renderMarkdown(block.body)"></div>
+              </div>
+            </template>
+            <!-- String content -->
+            <div v-else class="content-block">
+              <div class="content-block-body" v-html="renderMarkdown(currentSectionObj.content)"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Toast -->
+    <transition name="fade">
+      <div class="toast" v-if="toast.show">{{ toast.message }}</div>
+    </transition>
+
+    <!-- Bottom Safe Area -->
+    <div class="bottom-safe"></div>
+  </div>
+
+  <script>
+    // App configuration
+    const APP_CONFIG = {
+      basePath: '',
+      dataUrl: 'data/drugs.json'
+    };
+  </script>
+  <script>const INLINE_DRUG_DATA = [
+  {
+    "id": "aspirin",
+    "name": "阿司匹林肠溶片",
+    "genericName": "阿司匹林",
+    "enName": "Aspirin Enteric-coated Tablets",
+    "category": "抗血小板药",
+    "category2": "心血管系统",
+    "manufacturer": "拜耳医药保健有限公司",
+    "specification": "100mg×30片/盒",
+    "approvalNumber": "国药准字HJ20160684",
+    "drugCode": "医保乙类",
+    "summary": "阿司匹林通过不可逆地抑制血小板环氧合酶-1（COX-1），减少血栓素A2的生成，从而抑制血小板聚集，广泛应用于心脑血管疾病的一级和二级预防。",
+    "sections": {
+      "prescribing_info": {
+        "title": "说明书",
+        "icon": "📋",
+        "content": {
+          "indications": {
+            "title": "适应症",
+            "body": "1. 用于抑制血小板聚集，预防心脑血管事件：\n   - 不稳定型心绞痛\n   - 急性心肌梗死\n   - 预防心肌梗死复发\n   - 动脉血管术后（如搭桥手术、经皮腔内成形术）\n   - 预防短暂性脑缺血发作（TIA）和已出现早期症状后的脑梗死\n2. 解热、镇痛（常规剂量）\n3. 抗炎、抗风湿（大剂量）"
+          },
+          "dosage": {
+            "title": "用法用量",
+            "body": "抑制血小板聚集：\n- 推荐剂量：每日 100mg，口服\n- 急性期：首剂负荷量 300mg（嚼服），之后每日 100mg 维持\n- 肠溶片应餐前整片吞服，不可碾碎或咀嚼\n\n解热镇痛：\n- 每次 300-600mg，每日 3次，连续使用不超过 5天"
+          },
+          "contraindications": {
+            "title": "禁忌",
+            "body": "1. 对阿司匹林或其他NSAIDs过敏者\n2. 活动性消化性溃疡或出血\n3. 血友病或血小板减少症\n4. 严重肝肾功能不全\n5. 妊娠最后三个月\n6. 哺乳期妇女慎用\n7. 儿童及青少年（可能引起Reye综合征）"
+          },
+          "adverse_reactions": {
+            "title": "不良反应",
+            "body": "1. **胃肠道反应**（最常见）：恶心、呕吐、上腹不适，长期使用可致胃黏膜损伤、消化道出血\n2. **出血倾向**：手术期间出血时间延长，颅内出血（罕见但严重）\n3. **过敏反应**：荨麻疹、血管神经性水肿，阿司匹林哮喘\n4. **肝肾功能损害**（大剂量长期使用）\n5. **Reye综合征**（儿童病毒感染时使用）\n6. **耳鸣、听力下降**（大剂量）"
+          },
+          "warnings": {
+            "title": "注意事项",
+            "body": "1. 手术前1-2周应停用，除非必须维持抗血小板治疗\n2. 饮酒会增加胃肠道损伤风险\n3. 与抗凝药（华法林）、其他抗血小板药联用增加出血风险\n4. 既往有消化道溃疡史者需评估获益风险\n5. 痛风患者慎用（阿司匹林影响尿酸排泄）\n6. 严重葡萄糖-6-磷酸脱氢酶（G6PD）缺乏者慎用"
+          },
+          "drug_interactions": {
+            "title": "药物相互作用",
+            "body": "1. **华法林/口服抗凝药** → 增加出血风险\n2. **其他NSAIDs（布洛芬等）** → 增加胃肠道损伤\n3. **甲氨蝶呤** → 增加甲氨蝶呤毒性\n4. **利尿剂** → 减弱利尿效果\n5. **ACEI/ARB** → 减弱降压效果\n6. **糖皮质激素** → 增加胃肠道出血风险\n7. **丙磺舒/磺吡酮** → 减弱促尿酸排泄作用\n8. **布洛芬**可能拮抗阿司匹林的抗血小板作用"
+          },
+          "pharmacology": {
+            "title": "药理作用",
+            "body": "阿司匹林使血小板环氧合酶（COX-1）的活性部位丝氨酸残基乙酰化，不可逆地抑制COX-1活性，从而阻断花生四烯酸转化为前列腺素H2（PGH2），减少血栓素A2（TXA2）的生成。TXA2是强效的血小板聚集诱导剂和血管收缩剂。由于血小板无法重新合成COX-1，低剂量阿司匹林即可持续抑制血小板功能长达7-10天（血小板生命周期）。"
+          },
+          "storage": {
+            "title": "贮藏",
+            "body": "密封，25℃以下干燥处保存。避免潮湿。"
+          },
+          "packaging": {
+            "title": "包装",
+            "body": "铝塑泡罩包装，30片/盒。"
+          },
+          "shelf_life": {
+            "title": "有效期",
+            "body": "36个月"
+          }
+        }
+      },
+      "clinical_data": {
+        "title": "药理临床数据",
+        "icon": "🔬",
+        "content": {
+          "mechanism": {
+            "title": "作用机制",
+            "body": "阿司匹林通过乙酰化血小板COX-1的Ser529残基，不可逆抑制酶活性。低剂量（75-100mg/日）即可有效抑制TXA2生成，而对血管内皮前列环素（PGI2）合成影响较小，实现抗血栓而不显著影响血管保护作用。"
+          },
+          "pharmacokinetics": {
+            "title": "药代动力学",
+            "body": "**吸收**：口服后快速吸收，肠溶片吸收延迟2-4小时。生物利用度约50%。\n**分布**：血浆蛋白结合率80-90%。可分布全身组织，可通过胎盘屏障。\n**代谢**：主要在肝脏代谢，代谢产物为水杨酸。\n**半衰期**：小剂量时约15-20分钟，大剂量时可达5小时以上。\n**排泄**：主要以代谢产物形式从肾脏排出。"
+          },
+          "key_trials": {
+            "title": "关键临床研究",
+            "body": "1. **ISIS-2研究**（1988）：急性心肌梗死患者使用阿司匹林5周，血管性死亡率降低23%\n2. **ATT荟萃分析**（2002）：低剂量阿司匹林降低严重血管事件约25%\n3. **CAPRIE研究**：氯吡格雷 vs 阿司匹林在缺血性事件二级预防中效果相当\n4. **CHARISMA研究**：双联抗血小板 vs 阿司匹林单药在高危患者中的评估\n5. **ARRIVE研究**（2018）：阿司匹林在糖尿病中一级预防获益有限"
+          },
+          "efficacy_data": {
+            "title": "疗效数据",
+            "body": "**心梗二级预防**：每日75-150mg阿司匹林可降低严重血管事件年发生率约25%（从8.2%降至6.7%）\n**急性心梗**：早期使用降低35天死亡率23% \n**缺血性卒中**：二级预防降低严重血管事件约13-22%\n**TIA**：降低后续卒中发生风险约18-24%"
+          }
+        }
+      },
+      "safety": {
+        "title": "安全性",
+        "icon": "🛡️",
+        "content": {
+          "adverse_events": {
+            "title": "不良反应发生率",
+            "body": "**常见（>1/100）**：\n- 胃肠道不适（10-20%）\n- 轻微出血倾向（瘀斑、鼻出血）（约3-5%）\n\n**少见（1/1000-1/100）**：\n- 消化道溃疡（1-3%）\n- 消化道出血（约1%）\n- 荨麻疹、皮疹\n\n**罕见（<1/1000）**：\n- 颅内出血（约0.1%/年）\n- 严重过敏反应\n- 肝肾功能损害\n- 血小板减少症"
+          },
+          "special_populations": {
+            "title": "特殊人群用药",
+            "body": "**老年人**：无需调整剂量，但胃肠道风险增加\n**妊娠期**：前两个月中获益大于风险时使用；第三个月禁用\n**哺乳期**：小剂量安全，大剂量慎用\n**儿童**：病毒感染时禁用（Reye综合征风险）\n**肝损伤**：严重肝损伤禁用\n**肾损伤**：严重肾损伤（GFR<30ml/min）慎用"
+          },
+          "overdose": {
+            "title": "过量处理",
+            "body": "**慢性中毒**（>100mg/kg/日）：头痛、眩晕、耳鸣、视力模糊\n**急性中毒**：呼吸急促、发热、代谢性酸中毒\n**处理**：立即停药，对症支持治疗，严重者考虑血液透析"
+          }
+        }
+      },
+      "competition": {
+        "title": "竞争格局",
+        "icon": "📊",
+        "content": {
+          "market_position": {
+            "title": "市场地位",
+            "body": "阿司匹林是最经典、最经济的抗血小板药物，在全球范围内广泛使用。在抗血小板治疗领域占有基础地位，是多数临床指南的I类推荐。年销售额约8-10亿美元（全球）。"
+          },
+          "competitors": {
+            "title": "主要竞品对比",
+            "body": "| 药品 | 机制 | 优势 | 劣势 | 日均费用 |\n|------|------|------|------|---------|\n| **阿司匹林** | COX-1抑制剂 | 价格最低（<0.5元/日），证据充分 | 胃肠道反应，出血风险 | 0.3-0.5元 |\n| **氯吡格雷** | P2Y12受体拮抗剂 | 胃肠道反应少 | 价格较高，需肝脏代谢激活 | 3-5元 |\n| **替格瑞洛** | P2Y12可逆抑制剂 | 起效快，不受CYP2C19基因型影响 | 价格高，需一日两次给药 | 8-12元 |\n| **西洛他唑** | PDE3抑制剂 | 适用于外周动脉疾病 | 头痛常见，心衰禁用 | 4-6元 |"
+          },
+          "guideline_recommendations": {
+            "title": "指南推荐",
+            "body": "1. **中国缺血性脑卒中/TIA二级预防指南**：非心源性缺血性卒中/TIA患者推荐抗血小板治疗（I类推荐）\n2. **中国急性ST段抬高型心肌梗死诊治指南**：阿司匹林+替格瑞洛/氯吡格雷双联抗血小板（I类推荐）\n3. **ESC/EASD糖尿病指南**: 心血管高风险糖尿病患者可考虑阿司匹林一级预防\n4. **2022 AHA/ACC心衰指南**：合并房颤患者需评估抗凝指征"
+          }
+        }
+      },
+      "access_info": {
+        "title": "准入信息",
+        "icon": "🏛️",
+        "content": {
+          "insurance_status": {
+            "title": "医保情况",
+            "body": "**医保类别**：国家医保乙类\n**报销限制**：限一级预防使用需符合特定条件\n**地区差异**：各省报销比例不同，一般50-70%"
+          },
+          "procurement": {
+            "title": "集采/挂网情况",
+            "body": "**国家集采**：未纳入国家集中采购核心品种\n**省级挂网**：全国各省均挂网\n**中标价参考**：100mg×30片/盒 约15-25元"
+          },
+          "guidelines_inclusion": {
+            "title": "指南/路径纳入",
+            "body": "**国家基本药物目录**：列入（2018版）\n**国家医保谈判药品**：否\n**临床路径**：纳入多个心脑血管疾病临床路径\n**重点监控**：不属于重点监控药品"
+          }
+        }
+      },
+      "academic": {
+        "title": "学术资料",
+        "icon": "📚",
+        "content": {
+          "key_references": {
+            "title": "重要文献",
+            "body": "1. Antithrombotic Trialists' Collaboration. BMJ 2002;324:71-86\n2. ISIS-2 Collaborative Group. Lancet 1988;2:349-360\n3. CAPRIE Steering Committee. Lancet 1996;348:1329-1339\n4. Bhatt DL, et al. (CHARISMA) NEJM 2006;354:1706-1717\n5. ASCEND Study Group. NEJM 2018;379:1529-1539"
+          },
+          "patient_education": {
+            "title": "患者教育要点",
+            "body": "1. **服药时间**：每日固定时间服用，肠溶片餐前30分钟服用\n2. **漏服处理**：当日发现及时补服，次日勿加倍\n3. **观察症状**：注意黑便、牙龈出血、皮肤瘀斑等出血信号\n4. **术前告知**：任何手术前告知医生正在服用阿司匹林\n5. **禁止与酒精同服**：增加胃肠道出血风险"
+          }
+        }
+      },
+      "faq": {
+        "title": "常见FAQ",
+        "icon": "❓",
+        "content": {
+          "faq_1": {
+            "question": "阿司匹林肠溶片能否掰开服用？",
+            "answer": "不能。肠溶片外层有特殊的肠溶包衣，掰开后药物在胃内即溶解，会刺激胃黏膜，增加胃肠道不良反应风险。如需快速起效（如急性心梗），应使用普通片剂嚼服。"
+          },
+          "faq_2": {
+            "question": "阿司匹林应该早上吃还是晚上吃？",
+            "answer": "目前无明确证据表明早晚服药有显著差异。最重要的是每日固定时间服用。一些研究提示晚上服用可能对血压控制略有优势，但抗血小板效果无差异。建议根据患者依从性选择固定时间。"
+          },
+          "faq_3": {
+            "question": "服用阿司匹林出现胃肠道不适怎么办？",
+            "answer": "轻度不适可改为餐后服用（肠溶片），或加用质子泵抑制剂（PPI）保护胃黏膜。如出现剧烈腹痛、黑便、呕血等，应立即停药就医。长期使用高风险患者建议筛查幽门螺杆菌。"
+          },
+          "faq_4": {
+            "question": "阿司匹林能否与布洛芬同服？",
+            "answer": "不建议。布洛芬会与阿司匹林竞争COX-1结合位点，可能减弱阿司匹林的抗血小板作用。如需镇痛治疗，建议在服用阿司匹林后至少30分钟再服用布洛芬，或选择对乙酰氨基酚等其他镇痛药。"
+          },
+          "faq_5": {
+            "question": "阿司匹林一级预防的适用人群？",
+            "answer": "根据2022年指南更新，阿司匹林一级预防推荐用于40-70岁、心血管风险较高（10年ASCVD风险≥10%）且出血风险不增高的成人。不推荐用于70岁以上老年人或出血高风险人群的一级预防。需要综合评估获益风险。"
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "omeprazole",
+    "name": "奥美拉唑肠溶胶囊",
+    "genericName": "奥美拉唑",
+    "enName": "Omeprazole Enteric Capsules",
+    "category": "质子泵抑制剂",
+    "category2": "消化系统",
+    "manufacturer": "阿斯利康制药有限公司",
+    "specification": "20mg×14粒/盒",
+    "approvalNumber": "国药准字H20030476",
+    "drugCode": "医保乙类",
+    "summary": "奥美拉唑是质子泵抑制剂（PPI）的代表药物，通过抑制胃壁细胞H+/K+-ATP酶，强效抑制胃酸分泌，用于胃食管反流病、消化性溃疡、根除幽门螺杆菌等酸相关疾病的治疗。",
+    "sections": {
+      "prescribing_info": {
+        "title": "说明书",
+        "icon": "📋",
+        "content": {
+          "indications": {
+            "title": "适应症",
+            "body": "1. 胃食管反流病（GERD）\n2. 反流性食管炎\n3. 消化性溃疡（胃溃疡、十二指肠溃疡）\n4. 幽门螺杆菌根除（联合抗生素治疗）\n5. 非甾体抗炎药（NSAID）相关性溃疡的预防\n6. Zollinger-Ellison综合征\n7. 上消化道出血（静脉制剂）"
+          },
+          "dosage": {
+            "title": "用法用量",
+            "body": "**十二指肠溃疡**：20mg qd，疗程4周\n**胃溃疡**：20mg qd，疗程6-8周\n**反流性食管炎**：20-40mg qd，疗程4-8周\n**GERD维持治疗**：20mg qd\n**Hp根除**：20mg bid，联合两种抗生素，疗程10-14天\n**Zollinger-Ellison综合征**：起始60mg qd，根据情况调整\n\n晨起空腹服用效果最佳，胶囊应整粒吞服，不可咀嚼"
+          },
+          "contraindications": {
+            "title": "禁忌",
+            "body": "1. 对奥美拉唑或PPI类药物过敏者\n2. 与阿扎那韦、奈非那韦合用\n3. 与甲氨蝶呤（大剂量）合用\n4. 严重肝功能不全者慎用"
+          },
+          "adverse_reactions": {
+            "title": "不良反应",
+            "body": "**常见（1-10%）**：\n- 头痛（约5%）\n- 胃肠道反应（腹泻、便秘、腹痛、恶心）\n\n**少见（0.1-1%）**：\n- 头晕、嗜睡\n- 口干\n- 皮疹、瘙痒\n\n**罕见（<0.1%）**：\n- 肝功能异常\n- 间质性肾炎\n- 血细胞减少\n- 维生素B12缺乏（长期>3年使用）\n- 骨质疏松相关骨折风险（长期大剂量使用）\n- 难辨梭菌感染风险增加"
+          },
+          "warnings": {
+            "title": "注意事项",
+            "body": "1. 长期使用（>1年）应评估获益风险\n2. 长期使用可能导致低镁血症\n3. 可能掩盖胃癌症状，用药前应排除恶性肿瘤\n4. 可能影响钙吸收，增加骨折风险\n5. 与氯吡格雷合用时，可能降低氯吡格雷疗效（存在争议）\n6. 疗程结束后可能出现酸反跳"
+          },
+          "drug_interactions": {
+            "title": "药物相互作用",
+            "body": "1. **氯吡格雷** → 可能降低氯吡格雷活性（经CYP2C19代谢）\n2. **甲氨蝶呤** → 增加甲氨蝶呤毒性\n3. **华法林** → 增强抗凝效果\n4. **地高辛** → 增加地高辛吸收\n5. **铁剂** → 降低铁吸收\n6. **酮康唑/伊曲康唑** → 降低抗真菌药物吸收\n7. **阿扎那韦/奈非那韦** → 降低抗病毒药物浓度（禁忌）"
+          },
+          "pharmacology": {
+            "title": "药理作用",
+            "body": "奥美拉唑为弱碱性药物，在胃壁细胞分泌小管的酸性环境中浓集，转化为活性亚磺酰胺形式，与H+/K+-ATP酶的半胱氨酸残基形成不可逆的二硫键共价结合，从而抑制该酶活性，阻断胃酸分泌的最后步骤。对基础胃酸分泌和刺激后分泌均有抑制作用。单次口服20mg可使胃内pH>3维持约17小时。"
+          },
+          "storage": {
+            "title": "贮藏",
+            "body": "密封，15-25℃干燥处保存。"
+          },
+          "packaging": {
+            "title": "包装",
+            "body": "铝塑包装，14粒/盒。"
+          },
+          "shelf_life": {
+            "title": "有效期",
+            "body": "24个月"
+          }
+        }
+      },
+      "clinical_data": {
+        "title": "药理临床数据",
+        "icon": "🔬",
+        "content": {
+          "mechanism": {
+            "title": "作用机制",
+            "body": "奥美拉唑是前体药物，在胃壁细胞分泌小管酸性环境下质子化，转化为活性亚磺酰胺形式，与H+/K+-ATP酶α亚基的半胱氨酸813和892形成共价二硫键，不可逆抑制该酶。由于酶被不可逆抑制，胃酸分泌的恢复依赖于新酶的合成（半衰期约18小时），因此虽然奥美拉唑血浆半衰期仅30-60分钟，其抑酸作用可持续24-48小时。"
+          },
+          "pharmacokinetics": {
+            "title": "药代动力学",
+            "body": "**吸收**：口服吸收迅速，血浆峰浓度在1-3小时达到。肠溶胶囊生物利用度约40%，重复给药可增至约65%。\n**分布**：血浆蛋白结合率约95%。表观分布容积0.3L/kg。\n**代谢**：经肝脏CYP2C19（主要）和CYP3A4代谢。CYP2C19基因多态性影响代谢速度。\n**半衰期**：约0.5-1小时。\n**排泄**：约80%以代谢产物形式从尿液排出，其余从粪便排出。"
+          },
+          "key_trials": {
+            "title": "关键临床研究",
+            "body": "1. **LOTUS研究**（2011）：PPI维持治疗GERD效果不劣于抗反流手术\n2. **COMPASS研究**：PPI治疗糜烂性食管炎愈合率4周约80%\n3. **幽门螺杆菌共识**：PPI+两种抗生素三联疗法根除率>90%\n4. **ASTRONAUT研究**：PPI预防NSAID溃疡优于H2受体拮抗剂\n5. **维生素B12缺乏研究**：PPI长期使用>3年增加B12缺乏风险"
+          },
+          "efficacy_data": {
+            "title": "疗效数据",
+            "body": "**十二指肠溃疡**：4周愈合率约90-95%\n**胃溃疡**：8周愈合率约85-90%\n**反流性食管炎**：4周愈合率约80%，8周约90%\n**GERD症状控制**：治疗4周后烧心完全缓解率约70-80%\n**HP根除**：标准三联疗法根除率约85-90%"
+          }
+        }
+      },
+      "safety": {
+        "title": "安全性",
+        "icon": "🛡️",
+        "content": {
+          "adverse_events": {
+            "title": "不良反应发生率",
+            "body": "**常见（1-10%）**：\n- 头痛（5.2%）\n- 腹泻/便秘（3.7%）\n- 腹痛（2.4%）\n- 恶心/呕吐（2.1%）\n\n**少见（0.1-1%）**：\n- 头晕（0.6%）\n- 皮疹（0.5%）\n- 肝酶升高（0.3%）\n\n**罕见（<0.1%）**：\n- 间质性肾炎\n- 全血细胞减少\n- 横纹肌溶解"
+          },
+          "long_term_risks": {
+            "title": "长期使用风险",
+            "body": "1. **骨质疏松与骨折**：长期（>1年）大剂量使用使髋部骨折风险增加约30%\n2. **低镁血症**：使用>3个月可致低镁血症，表现为肌肉痉挛、心律失常\n3. **维生素B12缺乏**：使用>3年使B12缺乏风险增加约65%\n4. **难辨梭菌感染**：风险增加约1.5-2倍\n5. **胃癌风险**：长期使用导致高胃泌素血症，理论上存在风险，但大规模研究未证实直接因果关系\n6. **急性间质性肾炎**：罕见但需要注意"
+          }
+        }
+      },
+      "competition": {
+        "title": "竞争格局",
+        "icon": "📊",
+        "content": {
+          "market_position": {
+            "title": "市场地位",
+            "body": "PPI类药物是全球抗酸药市场核心品种，市场规模约200亿美元。奥美拉唑作为第一个上市的PPI（1988年），目前已有多个仿制药，品牌药市场份额有所下降，但仍是处方量最大的PPI之一。"
+          },
+          "competitors": {
+            "title": "主要竞品对比",
+            "body": "| 药品 | 起效时间 | 抑酸强度 | 代谢途径 | 日均费用 |\n|------|---------|---------|---------|---------|\n| **奥美拉唑** | 2-3天达稳态 | 中效 | CYP2C19+3A4 | 2-4元 |\n| **兰索拉唑** | 1-2天 | 中效 | CYP3A4 | 2-3元 |\n| **泮托拉唑** | 3-4天 | 中效 | CYP3A4（较少） | 3-5元 |\n| **雷贝拉唑** | 1天 | 强效 | 非酶代谢 | 4-7元 |\n| **艾司奥美拉唑** | 1天 | 更强效 | CYP2C19+3A4 | 5-10元 |\n| **伏诺拉生** | 首剂即达 | 更强效 | CYP3A4 | 8-12元 |"
+          },
+          "guideline_recommendations": {
+            "title": "指南推荐",
+            "body": "1. **中国GERD诊治指南**：PPI是GERD治疗的首选药物\n2. **中国消化性溃疡诊治规范**：PPI是消化性溃疡的基础治疗\n3. **中国幽门螺杆菌共识**：PPI是根除治疗的核心组分\n4. **ACCF/ACG/AHA NSAID相关溃疡预防指南**：高风险患者使用PPI预防\n5. **Maastricht VI共识**：PPI+阿莫西林+克拉霉素三联疗法仍是一线选择"
+          }
+        }
+      },
+      "access_info": {
+        "title": "准入信息",
+        "icon": "🏛️",
+        "content": {
+          "insurance_status": {
+            "title": "医保情况",
+            "body": "**医保类别**：国家医保乙类\n**限制**：限有说明书标注的消化性溃疡、反流性食管炎、GERD诊断的患者\n**报销比例**：各省不同，约50-70%"
+          },
+          "procurement": {
+            "title": "集采/挂网情况",
+            "body": "**国家集采**：已纳入国家集采，多个仿制药中标\n**原研挂网**：各省均挂网\n**中标价参考**：20mg×14粒 约30-50元（原研），集采品种约2-5元/盒"
+          },
+          "guidelines_inclusion": {
+            "title": "指南/路径纳入",
+            "body": "**国家基本药物目录**：列入（2018版）\n**国家医保谈判药品**：否\n**临床路径**：纳入多个消化系统疾病临床路径\n**重点监控**：属于国家第一批重点监控合理用药药品（2021版，但后续有调整）"
+          }
+        }
+      },
+      "academic": {
+        "title": "学术资料",
+        "icon": "📚",
+        "content": {
+          "key_references": {
+            "title": "重要文献",
+            "body": "1. Sachs G, et al. The pharmacology of the gastric acid pump: the H+,K+-ATPase. Annu Rev Pharmacol Toxicol 1995;35:277-305\n2. Vakil N, et al. The Montreal definition and classification of GERD. Am J Gastroenterol 2006;101:1900-1920\n3. Malfertheiner P, et al. Management of Helicobacter pylori infection—the Maastricht VI consensus. Gut 2022\n4. Abraham NS, et al. ACCF/ACG/AHA NSAID-related ulcer prevention guidelines. Circulation 2008\n5. Freedberg DE, et al. The risks and benefits of long-term PPI use. Gastroenterology 2017"
+          },
+          "patient_education": {
+            "title": "患者教育要点",
+            "body": "1. **服药时间**：晨起空腹服用效果最佳，餐前30-60分钟\n2. **疗程管理**：按医嘱完成疗程，勿随意停药\n3. **生活方式**：GERD患者抬高床头、减重、避免饱餐后卧床\n4. **长期监测**：长期使用者定期监测血镁、B12水平\n5. **漏服处理**：当日及时补服，次日照常服用即可"
+          }
+        }
+      },
+      "faq": {
+        "title": "常见FAQ",
+        "icon": "❓",
+        "content": {
+          "faq_1": {
+            "question": "奥美拉唑能否长期服用？",
+            "answer": "可以但是需要评估获益风险。长期使用（>1年）需监测可能的不良反应：骨质疏松、低镁血症、维生素B12缺乏、肠道感染风险增加。建议在控制症状的前提下使用最低有效剂量，定期评估是否需要继续治疗。"
+          },
+          "faq_2": {
+            "question": "奥美拉唑与艾司奥美拉唑有何区别？",
+            "answer": "艾司奥美拉唑是奥美拉唑的S型异构体（左旋体），体内代谢更慢，血药浓度更高，抑酸效果更强且更持久。临床研究显示艾司奥美拉唑在糜烂性食管炎的愈合率和GERD症状控制方面优于奥美拉唑，但价格也更高。"
+          },
+          "faq_3": {
+            "question": "为什么奥美拉唑与氯吡格雷存在相互作用？",
+            "answer": "氯吡格雷是前体药物，需要经CYP2C19代谢为活性形式。奥美拉唑也是CYP2C19的底物和抑制剂，会竞争性抑制氯吡格雷的活化，从而降低其抗血小板效果。泮托拉唑和雷贝拉唑对CYP2C19影响较小，可能是更安全的选择。"
+          },
+          "faq_4": {
+            "question": "停用奥美拉唑后症状反复怎么办？",
+            "answer": "长期使用PPI后突然停药可能出现酸反跳现象（胃酸分泌反弹性增加），导致症状加重。建议逐步减量停药（减至隔日一次→每3日一次→停药），或换用H2受体拮抗剂过渡。如症状持续应及时就医重新评估。"
+          },
+          "faq_5": {
+            "question": "奥美拉唑有哪些食物禁忌？",
+            "answer": "奥美拉唑本身不受食物明显影响，但肠溶胶囊建议空腹服用。刺激性食物（咖啡、辛辣、高脂、酸性食物）可能加重GERD症状，建议避免。饮酒会刺激胃酸分泌，建议治疗期间戒酒或少饮。"
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "metformin",
+    "name": "盐酸二甲双胍片",
+    "genericName": "二甲双胍",
+    "enName": "Metformin Hydrochloride Tablets",
+    "category": "口服降糖药",
+    "category2": "内分泌系统",
+    "manufacturer": "中美上海施贵宝制药有限公司",
+    "specification": "0.5g×20片/盒",
+    "approvalNumber": "国药准字H20023370",
+    "drugCode": "医保甲类",
+    "summary": "二甲双胍是2型糖尿病的一线首选降糖药物，通过减少肝脏糖异生、增加外周胰岛素敏感性、减少肠道葡萄糖吸收等多重机制发挥降糖作用。不刺激胰岛素分泌，单独使用不引起低血糖。",
+    "sections": {
+      "prescribing_info": {
+        "title": "说明书",
+        "icon": "📋",
+        "content": {
+          "indications": {
+            "title": "适应症",
+            "body": "1. 2型糖尿病（T2DM）一线治疗——首选药物\n2. 糖尿病前期预防（部分指南推荐）\n3. 多囊卵巢综合征（PCOS）——改善胰岛素抵抗\n4. 妊娠期糖尿病（GDM）——胰岛素不能控制时二线选择\n5. 可与其他口服降糖药或胰岛素联合使用"
+          },
+          "dosage": {
+            "title": "用法用量",
+            "body": "**起始**：250mg（0.25g）bid 或 500mg qd，餐中或餐后服用\n**调整**：每1-2周递增，逐渐加量\n**维持**：通常1000-2000mg/日，分2-3次服用\n**最大**：普通片2000mg/日，缓释片2000mg/日\n\n**缓释片**：起始500mg qd，最大2000mg qd，晚餐时服用\n\n为减少胃肠道反应，应从低剂量起始，缓慢加量"
+          },
+          "contraindications": {
+            "title": "禁忌",
+            "body": "1. 对二甲双胍过敏者\n2. 严重肾功能不全（eGFR<30ml/min/1.73m²）\n3. 急性或慢性代谢性酸中毒（包括糖尿病酮症酸中毒）\n4. 严重肝功能不全\n5. 严重感染、脱水、休克等可能引起组织缺氧的状态\n6. 心力衰竭（NYHA III-IV级）\n7. 近期心肌梗死、呼吸衰竭\n8. 大手术后或重症患者\n9. 酒精中毒"
+          },
+          "adverse_reactions": {
+            "title": "不良反应",
+            "body": "**常见（>10%）**：\n- 胃肠道反应：腹泻、恶心、呕吐、腹胀、食欲减退（约20%）\n\n**常见（1-10%）**：\n- 味觉异常（金属味）\n- 腹部不适\n\n**罕见（<0.01%）**：\n- 乳酸性酸中毒（最严重，但罕见，约3-10例/10万患者年）\n- 维生素B12吸收减少（长期使用）\n- 肝功能异常"
+          },
+          "warnings": {
+            "title": "注意事项",
+            "body": "1. **乳酸性酸中毒**：罕见但致命，eGFR<30禁用，eGFR30-45慎用\n2. **增强造影检查**：使用碘化造影剂前应停用二甲双胍（eGFR<60时），检查后48小时重新评估肾功能后恢复\n3. **手术**：大手术前停用，术后恢复饮食后评估恢复\n4. **维生素B12监测**：长期使用者（>4-5年）建议定期检测\n5. **酒精**：过量饮酒增加乳酸酸中毒风险\n6. **叶酸**：可能影响叶酸水平"
+          },
+          "drug_interactions": {
+            "title": "药物相互作用",
+            "body": "1. **碘化造影剂** → 增加乳酸性酸中毒风险（需暂时停药）\n2. **呋塞米** → 可能增加二甲双胍血药浓度\n3. **西咪替丁** → 减少二甲双胍排泄\n4. **酒精** → 增加乳酸酸中毒风险\n5. **噻嗪类利尿剂/糖皮质激素** → 可能减弱降糖效果\n6. **ACEI/ARB** → 可能增强降糖效果\n7. **甲状腺激素/口服避孕药** → 可能减弱降糖效果"
+          },
+          "pharmacology": {
+            "title": "药理作用",
+            "body": "二甲双胍主要通过以下机制降低血糖：\n1. **抑制肝脏糖异生**：激活AMPK通路，抑制糖异生关键酶的表达\n2. **增加外周胰岛素敏感性**：促进骨骼肌对葡萄糖的摄取和利用\n3. **减少肠道葡萄糖吸收**：抑制小肠刷状缘上的钠-葡萄糖共转运体\n4. **改善胰岛素抵抗**：降低游离脂肪酸水平\n5. **调节肠道菌群**：近年发现二甲双胍通过影响肠道菌群发挥部分降糖作用\n\n**优势**：不刺激β细胞分泌胰岛素，因此单独使用不会引起低血糖"
+          },
+          "storage": {
+            "title": "贮藏",
+            "body": "密封，15-30℃干燥处保存。"
+          },
+          "packaging": {
+            "title": "包装",
+            "body": "铝塑包装，20片/盒。"
+          },
+          "shelf_life": {
+            "title": "有效期",
+            "body": "36个月"
+          }
+        }
+      },
+      "clinical_data": {
+        "title": "药理临床数据",
+        "icon": "🔬",
+        "content": {
+          "mechanism": {
+            "title": "作用机制",
+            "body": "二甲双胍抗高血糖的分子机制涉及AMPK依赖和非AMPK依赖两条通路：\n\n**AMPK通路**：二甲双胍抑制线粒体复合物I，导致细胞内AMP/ATP比值升高，激活AMPK。AMPK磷酸化后抑制糖异生关键酶（PEPCK、G6Pase）的转录。\n\n**非AMPK通路**：\n- 抑制胰高血糖素介导的cAMP/PKA通路\n- 调节肝细胞线粒体甘油磷酸脱氢酶（mGPD）活性\n- 通过肠道L细胞分泌GLP-1\n- 改变肠道菌群组成"
+          },
+          "pharmacokinetics": {
+            "title": "药代动力学",
+            "body": "**吸收**：口服吸收约50-60%，与食物同服可减少胃肠道不适。生物利用度约50%。\n**分布**：血浆蛋白结合率极低（<5%）。表观分布容积654±358L（提示广泛组织分布）。主要在肠道上皮蓄积。\n**代谢**：体内不经肝脏代谢，以原型经肾脏排泄。\n**半衰期**：血浆半衰期约6.2小时。\n**排泄**：90%以上以原型经肾小球滤过和肾小管分泌排出。肾功能减退时排泄显著减少。"
+          },
+          "key_trials": {
+            "title": "关键临床研究",
+            "body": "1. **UKPDS 34研究**（1998）：新诊断T2DM超重患者，二甲双胍强化治疗降低糖尿病相关终点32%，全因死亡率降低36%，心肌梗死降低39%\n2. **UKPDS 10年随访**：早期使用二甲双胍的遗留效应（legacy effect），心血管获益持续10年以上\n3. **ADOPT研究**（2006）：二甲双胍单药治疗T2DM的持久性优于罗格列酮和格列本脲\n4. **SPREAD研究**（2010）：中国T2DM合并冠心病患者，二甲双胍主要心血管事件低于格列吡嗪\n5. **DPP研究**（2002）：二甲双胍降低糖尿病前期进展为糖尿病的风险31%"
+          },
+          "efficacy_data": {
+            "title": "疗效数据",
+            "body": "**降糖效果**：\n- 降低空腹血糖：2-4 mmol/L\n- 降低餐后血糖：3-5 mmol/L \n- 降低HbA1c：1.0-2.0%（根据基线水平）\n- 体重影响：轻度减轻（-1至-3kg）或中性\n\n**UKPDS启示**：\n- 每降低1% HbA1c，糖尿病相关死亡降低21%\n- 心肌梗死降低14%\n- 微血管并发症降低37%"
+          }
+        }
+      },
+      "safety": {
+        "title": "安全性",
+        "icon": "🛡️",
+        "content": {
+          "adverse_events": {
+            "title": "不良反应发生率",
+            "body": "**非常常见（>10%）**：\n- 胃肠道反应：腹泻（15-20%）、恶心/呕吐（7-10%）、腹胀（5%）\n\n**常见（1-10%）**：\n- 食欲减退（5%）\n- 味觉异常（金属味）（3%）\n- 腹部不适（3%)\n\n**罕见（<0.01%）**：\n- 乳酸性酸中毒（3-10/100,000患者年）\n- 维生素B12缺乏（长期使用）\n- 血管炎（个案报道）\n\n**胃肠道不耐受**是最常见的停药原因，约5-10%患者因此停药"
+          },
+          "lactic_acidosis": {
+            "title": "乳酸性酸中毒",
+            "body": "**发生率**：极罕见（3-10例/10万患者年），远低于苯乙双胍\n**病死率**：约30-50%，但多数发生于禁忌症患者\n**危险因素**：\n- 肾功能不全（eGFR<30）\n- 急性疾病（感染、心梗、心衰）\n- 酗酒\n- 大手术\n- 肝功能不全\n- 老年（≥80岁）且未评估肾功能\n\n**症状**：乏力、呼吸困难、嗜睡、腹痛、低体温、低血压、心动过速\n**血乳酸**：>5mmol/L，pH<7.35\n**处理**：停药、补液、纠正休克、血液透析"
+          }
+        }
+      },
+      "competition": {
+        "title": "竞争格局",
+        "icon": "📊",
+        "content": {
+          "market_position": {
+            "title": "市场地位",
+            "body": "二甲双胍是全球处方量最大的口服降糖药，年处方量超1亿张（美国）。作为T2DM一线首选药物，几乎所有T2DM患者都应以二甲双胍为基础治疗（除非有禁忌或不耐受）。全球市场规模约50亿美元（含复方制剂）。"
+          },
+          "competitors": {
+            "title": "主要竞品对比",
+            "body": "| 药品 | 机制 | 优势 | 劣势 | 日均费用 |\n|------|------|------|------|---------|\n| **二甲双胍** | 减少肝糖输出 | 一线首选、不低血糖、减重、心血管获益 | 胃肠道反应、B12缺乏 | 0.5-1元 |\n| **SGLT2i**（达格列净等） | 促尿糖排泄 | 心肾保护、减重 | 泌尿生殖感染、价格高 | 5-10元 |\n| **GLP-1RA**（司美格鲁肽等） | 促胰岛素分泌 | 减重强效、心血管获益 | 胃肠道反应、价格昂贵 | 8-20元 |\n| **DPP-4i**（西格列汀等） | 减少GLP-1降解 | 无低血糖、耐受性好 | 中性体重、价格较高 | 4-8元 |\n| **磺脲类**（格列美脲等） | 促胰岛素分泌 | 价格低廉、效果好 | 低血糖风险、体重增加 | 0.5-2元 |"
+          },
+          "guideline_recommendations": {
+            "title": "指南推荐",
+            "body": "1. **2023 ADA指南**：二甲双胍是T2DM起始治疗的一线首选（除非有禁忌或耐受不良）\n2. **2023 CDS中国糖尿病防治指南**：二甲双胍是T2DM治疗的基石药物\n3. **2022 ESC/EASD心血管疾病与糖尿病指南**：合并ASCVD/T2DM患者使用SGLT2i/GLP-1RA，可与二甲双胍联用\n4. **2024 AACE指南**：二甲双胍仍为基础治疗药物，但更强调个体化选择\n5. **WHO基本药物目录**：列入"
+          }
+        }
+      },
+      "access_info": {
+        "title": "准入信息",
+        "icon": "🏛️",
+        "content": {
+          "insurance_status": {
+            "title": "医保情况",
+            "body": "**医保类别**：国家医保甲类（100%报销）\n**限制**：无特殊限制\n**地区差异**：全国统一甲类，报销比例最高"
+          },
+          "procurement": {
+            "title": "集采/挂网情况",
+            "body": "**国家集采**：已纳入国家集采（第三批），多个仿制药中标\n**原研挂网**：格华止®各省均挂网\n**中标价参考**：0.5g×20片 约2-5元（集采），原研约10-15元"
+          },
+          "guidelines_inclusion": {
+            "title": "指南/路径纳入",
+            "body": "**国家基本药物目录**：列入（2018版）\n**国家医保谈判药品**：否\n**临床路径**：纳入所有2型糖尿病临床路径\n**重点监控**：不属于重点监控药品"
+          }
+        }
+      },
+      "academic": {
+        "title": "学术资料",
+        "icon": "📚",
+        "content": {
+          "key_references": {
+            "title": "重要文献",
+            "body": "1. UK Prospective Diabetes Study (UKPDS) Group. Lancet 1998;352:854-865\n2. Holman RR, et al. 10-year follow-up of intensive glucose control in type 2 diabetes (UKPDS). NEJM 2008;359:1577-1589\n3. Knowler WC, et al. (DPP Research Group). NEJM 2002;346:393-403\n4. Hong J, et al. (SPREAD). Diabetes Care 2013;36:1304-1311\n5. Sanchez-Rangel E, Inzucchi SE. Metformin: clinical use in type 2 diabetes. Diabetologia 2017;60:1586-1593"
+          },
+          "patient_education": {
+            "title": "患者教育要点",
+            "body": "1. **起始低剂量、逐渐加量**：减少胃肠道反应\n2. **餐中/餐后服用**：减轻胃部不适\n3. **缓释制剂**：胃肠道不耐受患者可换用缓释片\n4. **B12监测**：长期使用者每年检测一次维生素B12\n5. **乳酸性酸中毒警戒**：出现严重不适、呕吐、呼吸困难时及时就医\n6. **检查前停药**：增强造影检查前需遵医嘱停药\n7. **减重效果**：告知患者可能伴有轻度体重下降"
+          }
+        }
+      },
+      "faq": {
+        "title": "常见FAQ",
+        "icon": "❓",
+        "content": {
+          "faq_1": {
+            "question": "二甲双胍会引起低血糖吗？",
+            "answer": "单独使用二甲双胍不会引起低血糖，因为它不刺激胰岛素分泌。但在与磺脲类降糖药或胰岛素联用时，可能发生低血糖。患者应了解低血糖的症状（心慌、出汗、乏力、头晕）及处理方法。"
+          },
+          "faq_2": {
+            "question": "二甲双胍真的可以减轻体重吗？",
+            "answer": "二甲双胍通常可使体重轻度减轻1-3kg，并非强效减肥药。减重效果主要通过减少食欲、改善胰岛素抵抗（从而减少脂肪储存）和轻度胃肠道反应实现。体重下降幅度因人而异，一般在用药初期最为明显。"
+          },
+          "faq_3": {
+            "question": "肾功能不全患者能否使用二甲双胍？",
+            "answer": "根据eGFR分层管理：\n- eGFR≥60：正常使用\n- eGFR 45-59：减量使用（最大1000mg/日）\n- eGFR 30-44：慎用，减量至500mg/日\n- eGFR<30：禁用\n\n所有使用二甲双胍的患者应每年至少复查一次肾功能。"
+          },
+          "faq_4": {
+            "question": "二甲双胍需要长期服用吗？能停药吗？",
+            "answer": "2型糖尿病是一种进展性疾病，多数患者需要长期服用二甲双胍。在生活方式干预（饮食+运动）非常成功的少数患者中，可能可以减少剂量或短暂停药，但需密切监测血糖。切勿自行停药，以免血糖控制恶化。"
+          },
+          "faq_5": {
+            "question": "二甲双胍和SGLT2抑制剂如何选择？",
+            "answer": "二甲双胍仍是T2DM的起始一线用药。合并ASCVD、心衰或CKD的患者可在二甲双胍基础上加用SGLT2i（如达格列净）。单纯追求降糖效果时二甲双胍性价比更高。两者机制互补，常联合使用，但需根据患者的具体情况（合并症、耐受性、费用）个体化选择。"
+          }
+        }
+      }
+    }
+  }
+];</script>
+  <script src="js/app.js"></script>
+<script>
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("sw.js").catch(() => {});
+    });
+  }
+</script>
+</body>
+</html>
+
